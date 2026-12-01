@@ -41,6 +41,12 @@ MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
+LWA_ALPHA = 0x00000002
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
 HOTKEY_ID = 9527
 HOTKEY_TEXT = "Ctrl+Alt+X"
 EVENT_NAME = "Local\\LiveCaptionTranslatorWakeup"   # 第二次启动用它唤醒已有实例
@@ -847,7 +853,8 @@ class Overlay:
         self.menu.add_separator()
         self.menu.add_command(label="显示原文字幕窗", command=self._toggle_caption)
         self._cap_idx = self.menu.index("end")
-        self.menu.add_checkbutton(label="鼠标穿透", variable=self.ct_var,
+        self.menu.add_checkbutton(label=f"鼠标穿透（{HOTKEY_TEXT}）",
+                                  variable=self.ct_var,
                                   command=self._toggle_click_through)
         self.menu.add_separator()
         self.menu.add_command(label="暂停 / 继续", command=self.toggle)
@@ -983,34 +990,40 @@ class Overlay:
         fields["appid"].focus_set()
 
     def _set_click_through(self, enable):
-        """加 WS_EX_TRANSPARENT，鼠标事件直接穿到下层窗口。
+        """给顶层窗口加 WS_EX_TRANSPARENT，鼠标事件直接穿到下层。
 
-        tk 的 toplevel 外面还包了一层 wrapper，两个句柄都设才稳妥。
+        只动 GetParent(winfo_id()) 那一层。winfo_id 本身是 tk 的内部子窗口，
+        本来就不是分层窗口，给它硬加 WS_EX_LAYERED 会破坏渲染——表现就是
+        窗口看着「消失」了（其实还在，只是画不出来）。
         """
         try:
             user32 = ctypes.windll.user32
-            hwnd = self.root.winfo_id()
-            targets = [hwnd]
-            parent = user32.GetParent(hwnd)
-            if parent:
-                targets.append(parent)
-            for h in targets:
-                style = user32.GetWindowLongW(h, GWL_EXSTYLE)
-                if enable:
-                    style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
-                else:
-                    style &= ~WS_EX_TRANSPARENT
-                user32.SetWindowLongW(h, GWL_EXSTYLE, style)
+            child = self.root.winfo_id()
+            hwnd = user32.GetParent(child) or child
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            if enable:
+                style |= WS_EX_TRANSPARENT
+            else:
+                style &= ~WS_EX_TRANSPARENT
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+            # 改 EXSTYLE 会清掉分层状态，必须重新把 alpha 设回去
+            if style & WS_EX_LAYERED:
+                user32.SetLayeredWindowAttributes(
+                    hwnd, 0, int(self.alpha * 255), LWA_ALPHA)
+            # 触发一次重绘，不然新样式不生效
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+                                | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+            self.click_through = enable
+        except Exception as exc:
+            log_error(exc)
             self.click_through = enable
         except Exception as exc:
             log_error(exc)
 
     def _toggle_click_through(self):
-        enable = self.ct_var.get()
-        self._set_click_through(enable)
-        self.show_hint(
-            f"鼠标穿透已开启 · 按 {HOTKEY_TEXT} 可关闭" if enable
-            else "鼠标穿透已关闭", key="ct")
+        # 不能用 show_hint：它会把字幕清空，窗口高度骤降，看着像「窗口没了」
+        self._set_click_through(self.ct_var.get())
 
     def toggle_click_through(self):
         """给全局热键用——穿透之后鼠标点不到窗口，只能靠键盘回来。"""
