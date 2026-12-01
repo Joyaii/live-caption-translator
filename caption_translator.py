@@ -36,7 +36,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.9"
+VERSION = "1.1.10"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -1111,6 +1111,54 @@ class Overlay:
         self.ct_var.set(not self.ct_var.get())
         self._toggle_click_through()
 
+    def warn_no_pack(self, code, name):
+        """缺语音识别包时用对话框提示。
+
+        不能用 show_hint——轮询每 150ms 会重写「等待声音…」，
+        提示只闪一下就被覆盖，用户根本看不清。
+        """
+        old = getattr(self, "_warn_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_force()
+                    return
+            except Exception:
+                pass
+
+        win = tk.Toplevel(self.root)
+        self._warn_win = win
+        win.title("缺少语音识别包")
+        win.configure(bg=self.bg)
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+        sw = self.root.winfo_screenwidth()
+        win.geometry(f"470x220+{(sw - 470) // 2}+180")
+
+        tk.Label(win, text=f"{name} 的语音识别包还没装",
+                 font=("Microsoft YaHei UI", 11, "bold"),
+                 fg="#ffffff", bg=self.bg).pack(anchor="w", padx=20, pady=(18, 8))
+        tk.Label(win,
+                 text="Windows 实时字幕需要单独的「语音识别」组件，\n"
+                      "只装语言包（显示 / 输入）是不够的。\n\n"
+                      "添加语言时请勾选「语音识别」，装完重启本程序。",
+                 font=("Microsoft YaHei UI", 9), fg="#9aa0a6", bg=self.bg,
+                 justify="left").pack(anchor="w", padx=20)
+
+        btns = tk.Frame(win, bg=self.bg)
+        btns.pack(pady=18)
+        tk.Button(btns, text="打开语言设置", width=14,
+                  command=lambda: (open_lang_settings(), win.destroy())
+                  ).pack(side="left", padx=6)
+        tk.Button(btns, text="知道了", width=8,
+                  command=win.destroy).pack(side="left", padx=6)
+        win.focus_force()
+
     def on_hotkey_failed(self):
         """热键被别人占用时提示用户，否则穿透之后完全没法操作。"""
         try:
@@ -1328,10 +1376,7 @@ def main():
         # 先确认这个语言的识别引擎装了，否则切过去也是一片空白
         if not has_speech_pack(code):
             ui.lang_var.set(read_caption_lang())     # 回滚成实际值
-            ui.show_hint(
-                f"{LANG_NAMES.get(code, code)}的语音识别包未安装。"
-                f"右键→识别语言→安装语言包，添加时勾选「语音识别」，装好重启本程序",
-                key=f"nopack{code}")
+            ui.warn_no_pack(code, LANG_NAMES.get(code, code))
             return
 
         if not write_caption_lang(code):
