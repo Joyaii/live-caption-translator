@@ -29,13 +29,14 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 POLL_MS = 150          # 字幕轮询间隔
 SETTLE_SEC = 0.75      # 最后一句要稳定这么久才认定说完
+NO_PUNCT_SETTLE = 1.5  # 整段没有标点时，稳定这么久就整段翻
 MAX_PAIRS = 4          # 窗口里保留几组
 MIN_LEN = 8            # 太短的碎片不翻
 SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.7"
+VERSION = "1.1.8"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -636,10 +637,36 @@ class SentenceTracker:
         self.recent = []
         self.ready = False
 
+    def _feed_no_punct(self, text):
+        """整段没有标点时的兜底。
+
+        LiveCaptions 加标点靠语音停顿，说得快时可能长时间不出句号，
+        这时按标点切永远是空列表，字幕就一直不出现。
+        退化方案：整段当一句，稳定 NO_PUNCT_SETTLE 秒不动就翻。
+        """
+        flat = " ".join(x.strip() for x in text.split("\n") if x.strip())
+        if len(flat) < MIN_LEN:
+            return []
+        if flat in self.done or redundant(flat, self.recent):
+            return []
+
+        now = time.time()
+        if flat != self.tail:
+            self.tail = flat
+            self.tail_since = now
+            return []
+        if now - self.tail_since < NO_PUNCT_SETTLE:
+            return []
+
+        self.tail = ""
+        self.done.add(flat)
+        self.recent = (self.recent + [flat])[-14:]
+        return [flat]
+
     def feed(self, text):
         sents = split_complete(text)
         if not sents:
-            return []
+            return self._feed_no_punct(text)
 
         now = time.time()
         if not self.ready:
@@ -867,6 +894,7 @@ class Overlay:
         self.menu.add_checkbutton(label=f"鼠标穿透（{HOTKEY_TEXT}）",
                                   variable=self.ct_var,
                                   command=self._toggle_click_through)
+        self._ct_idx = self.menu.index("end")
         self.menu.add_separator()
         self.menu.add_command(label="暂停 / 继续", command=self.toggle)
         self.menu.add_command(label="清空", command=self.clear)
@@ -1056,6 +1084,18 @@ class Overlay:
         self.ct_var.set(not self.ct_var.get())
         self._toggle_click_through()
 
+    def on_hotkey_failed(self):
+        """热键被别人占用时提示用户，否则穿透之后完全没法操作。"""
+        try:
+            self.menu.entryconfigure(
+                self._ct_idx,
+                label=f"鼠标穿透（{HOTKEY_TEXT} 被占用！）")
+        except Exception:
+            pass
+        self.show_hint(
+            f"{HOTKEY_TEXT} 被其他程序占用。开启穿透后只能双击 .pyw 恢复",
+            key="hotkey_fail")
+
     def _toggle_caption(self):
         if not self.on_toggle_caption:
             return
@@ -1213,6 +1253,10 @@ def start_hotkey_listener(root):
         if not user32.RegisterHotKey(None, HOTKEY_ID,
                                      MOD_CONTROL | MOD_ALT, VK_X):
             log_error(RuntimeError(f"热键 {HOTKEY_TEXT} 注册失败，可能被别的程序占用"))
+            try:
+                root.event_generate("<<HotkeyFailed>>", when="tail")
+            except Exception:
+                pass
             return
         msg = wintypes.MSG()
         try:
@@ -1278,6 +1322,7 @@ def main():
 
     ui = Overlay(root, toggle_caption, change_lang)
     root.bind("<<ToggleClickThrough>>", lambda e: ui.toggle_click_through())
+    root.bind("<<HotkeyFailed>>", lambda e: ui.on_hotkey_failed())
     start_hotkey_listener(root)
 
     out_q = queue.Queue()
