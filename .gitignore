@@ -23,3 +23,9 @@ trace.txt
 .vscode/
 .idea/
 *.swp
+
+# 调试产物：下划线开头的都是临时脚本和截图，不进版本库
+/_*.py
+/_*.png
+/_*.json
+/_*.txt
