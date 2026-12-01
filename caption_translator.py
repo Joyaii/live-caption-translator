@@ -36,7 +36,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.11"
+VERSION = "1.1.12"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -1140,7 +1140,7 @@ class Overlay:
         except Exception:
             pass
         sw = self.root.winfo_screenwidth()
-        win.geometry(f"470x220+{(sw - 470) // 2}+180")
+        win.geometry(f"470x290+{(sw - 470) // 2}+180")
 
         tk.Label(win, text=f"{name} 的语音识别包还没装",
                  font=("Microsoft YaHei UI", 11, "bold"),
@@ -1148,8 +1148,10 @@ class Overlay:
         tk.Label(win,
                  text="Windows 实时字幕需要单独的「语音识别」组件，\n"
                       "只装语言包（显示 / 输入）是不够的。\n\n"
-                      f"点下面的按钮打开原文字幕窗，在它的设置里选 {name}，\n"
-                      "Windows 会自动提示下载。装好后重启本程序。",
+                      "1. 点下面按钮打开原文字幕窗\n"
+                      "2. 点它右上角的设置（齿轮图标）\n"
+                      f"3. 选择语言 → {name}\n\n"
+                      "Windows 会提示下载，装好后重启本程序。",
                  font=("Microsoft YaHei UI", 9), fg="#9aa0a6", bg=self.bg,
                  justify="left").pack(anchor="w", padx=20)
 
