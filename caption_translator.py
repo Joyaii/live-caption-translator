@@ -35,7 +35,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.6"
+VERSION = "1.1.7"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -1029,9 +1029,11 @@ class Overlay:
             self.click_through = enable
         except Exception as exc:
             log_error(exc)
-            self.click_through = enable
-        except Exception as exc:
-            log_error(exc)
+            # 没设成就把开关拨回去，别让菜单显示的状态和实际不一致
+            try:
+                self.ct_var.set(not enable)
+            except Exception:
+                pass
 
     def _toggle_click_through(self):
         """不能在菜单 command 里直接改窗口样式。
@@ -1080,8 +1082,15 @@ class Overlay:
             w.destroy()
 
     def _ceiling(self):
-        """窗口底边的硬上限：屏幕竖直中点。"""
-        return int(self.root.winfo_screenheight() * 0.5) - self.root.winfo_y()
+        """窗口允许的最大高度。
+
+        默认底边不超过屏幕竖直中点，但窗口已经被拖到下半屏时，
+        必须放宽到屏幕底部——否则这里会返回负数，窗口被压成一条缝。
+        """
+        sh = self.root.winfo_screenheight()
+        top = self._pos[1]
+        edge = sh // 2 if top < sh // 2 - 50 else sh - 12
+        return max(56, edge - top)
 
     def _fit(self):
         """按内容实际高度调整窗口，但底边绝不超过屏幕竖直中点。
@@ -1370,6 +1379,10 @@ def main():
                 ui.add(en, cn)
         except queue.Empty:
             pass
+        except Exception as exc:
+            # 只 catch Empty 的话，一旦解包出错这里就再也不调度了，
+            # 表现是字幕突然永久停止更新
+            log_error(exc)
         root.after(120, drain)
 
     root.after(300, poll)
