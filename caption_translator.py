@@ -505,7 +505,7 @@ class CaptionHider:
     """把实时字幕窗口挪到屏幕外。
 
     UIA 读取不依赖窗口可见性，实测最小化 / 移出屏幕 / 缩成 1x1 都能正常读，
-    所以可以让英文字幕窗消失，只留中文悬浮窗。
+    所以可以让原文字幕窗消失，只留中文悬浮窗。
 
     窗口原位置会存到 .caption_pos.json：万一进程被强杀没来得及恢复，
     下次启动还能把窗口拉回屏内。
@@ -833,9 +833,9 @@ class Overlay:
                                  variable=self.engine_var,
                                  command=self._set_engine)
         self.menu.add_cascade(label="翻译引擎", menu=eng_menu)
-        self.menu.add_command(label="百度密钥…", command=self._baidu_dialog)
+        self.menu.add_command(label="百度凭据…", command=self._baidu_dialog)
         self.menu.add_separator()
-        self.menu.add_command(label="显示英文字幕窗", command=self._toggle_caption)
+        self.menu.add_command(label="显示原文字幕窗", command=self._toggle_caption)
         self._cap_idx = self.menu.index("end")
         self.menu.add_separator()
         self.menu.add_command(label="暂停 / 继续", command=self.toggle)
@@ -900,7 +900,7 @@ class Overlay:
         _CACHE.clear()
         self._save()
         if CFG["engine"].startswith("baidu") and not get_baidu().ready:
-            self.show_hint("百度引擎还没填 appid/密钥，右键「百度密钥…」设置",
+            self.show_hint("百度引擎还没填 appid/密钥，右键「百度凭据…」设置",
                            key="baidu_nokey")
 
     def _baidu_dialog(self):
@@ -976,7 +976,7 @@ class Overlay:
         hidden = self.on_toggle_caption()
         self.menu.entryconfigure(
             self._cap_idx,
-            label="显示英文字幕窗" if hidden else "隐藏英文字幕窗")
+            label="显示原文字幕窗" if hidden else "隐藏原文字幕窗")
 
     def _bind_all(self):
         targets = [self.root, self.wrap] + list(self.wrap.winfo_children())
