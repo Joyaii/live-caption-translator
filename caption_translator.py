@@ -36,7 +36,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.8"
+VERSION = "1.1.9"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -117,6 +117,8 @@ LANGUAGES = [
 LANG_NAMES = dict(LANGUAGES)
 
 CAPTION_KEY = r"Software\Microsoft\LiveCaptions\UI"
+# 语音识别引擎目录，每个语言一个子目录（en-US-N / ja-JP-N …）
+SPEECH_SR_DIR = r"C:\Windows\Speech_OneCore\Engines\SR"
 # 识别语言决定翻译的源语言，改了要同步
 _SRC = {"lang": "en"}
 
@@ -250,6 +252,28 @@ class BaiduTranslator:
         code = str(data.get("error_code", ""))
         msg = BAIDU_ERR.get(code) or data.get("error_msg") or code
         raise RuntimeError(f"百度翻译失败：{msg}（{code}）")
+
+
+def has_speech_pack(lang_code):
+    """对应语言的语音识别引擎装了没。
+
+    LiveCaptions 只认「语音识别」能力，光装语言包（显示/输入）不够。
+    没装的话改注册表也不会出字幕，所以要在切换前拦一下。
+    """
+    short = lang_code.split("-")[0].lower()
+    try:
+        return any(n.lower().startswith(short)
+                   for n in os.listdir(SPEECH_SR_DIR))
+    except Exception:
+        return True        # 读不到就当有，别误拦用户
+
+
+def open_lang_settings():
+    """打开 Windows 语言和区域设置，方便用户补装语音识别包。"""
+    try:
+        os.startfile("ms-settings:regionlanguage")
+    except Exception as exc:
+        log_error(exc)
 
 
 def read_caption_lang():
@@ -870,9 +894,12 @@ class Overlay:
 
         self.lang_menu = tk.Menu(self.menu, tearoff=0)
         for code, name in LANGUAGES:
+            label = name if has_speech_pack(code) else f"{name}  [未装]"
             self.lang_menu.add_radiobutton(
-                label=name, value=code, variable=self.lang_var,
+                label=label, value=code, variable=self.lang_var,
                 command=lambda c=code: self._pick_lang(c))
+        self.lang_menu.add_separator()
+        self.lang_menu.add_command(label="安装语言包…", command=open_lang_settings)
         self.menu.add_cascade(label="识别语言", menu=self.lang_menu)
 
         self.engine_var = tk.StringVar(value=CFG["engine"])
@@ -1298,6 +1325,15 @@ def main():
 
     def change_lang(code):
         """切换识别语言：写注册表 → 重启实时字幕 → 作废历史识别状态。"""
+        # 先确认这个语言的识别引擎装了，否则切过去也是一片空白
+        if not has_speech_pack(code):
+            ui.lang_var.set(read_caption_lang())     # 回滚成实际值
+            ui.show_hint(
+                f"{LANG_NAMES.get(code, code)}的语音识别包未安装。"
+                f"右键→识别语言→安装语言包，添加时勾选「语音识别」，装好重启本程序",
+                key=f"nopack{code}")
+            return
+
         if not write_caption_lang(code):
             ui.lang_var.set(read_caption_lang())    # 失败就回滚到真实值
             ui.show_hint("切换语言失败（注册表写入被拒绝）", key="langfail")
