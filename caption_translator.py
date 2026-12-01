@@ -572,7 +572,18 @@ class CaptionHider:
                 self.orig[2], self.orig[3], self.SWP_FLAGS)
 
 
-SENT_RE = re.compile(r"[^.!?]+[.!?]+")
+# 半角 . ! ? 和全角 。！？ 都要认：日语/中文用的是全角标点
+SENT_RE = re.compile(r"[^.!?。！？]+[.!?。！？]+")
+
+
+def is_cjk(text):
+    """日文假名、汉字、韩文。CJK 一个字符信息量比拉丁字母大，阈值要放宽。"""
+    for ch in text:
+        if ("\u3040" <= ch <= "\u30ff"        # 平假名 / 片假名
+                or "\u4e00" <= ch <= "\u9fff"  # 汉字
+                or "\uac00" <= ch <= "\ud7af"):  # 韩文
+            return True
+    return False
 
 
 def split_complete(text):
@@ -616,10 +627,12 @@ class SentenceTracker:
             return []
 
         now = time.time()
-        if not self.ready:                      # 首帧当基线，历史内容不翻
-            self.done = set(sents)
+        if not self.ready:
             self.ready = True
-            return []
+            if len(sents) > 1:      # 多句＝工具启动前就有的历史，跳过不翻
+                self.done = set(sents)
+                return []
+            # 只有一句就当作新内容继续往下处理，否则第一句永远翻不出来
 
         if self.tail and self.tail not in sents:
             self.done.add(self.tail)            # 被改写了，作废
@@ -631,7 +644,9 @@ class SentenceTracker:
         for i, s in enumerate(sents):
             if s in self.done:
                 continue
-            if len(s.rstrip(".!? ")) < MIN_LEN:
+            # CJK 有句号就是完整句，"了解。" 这种 2 字也要留
+            need = 2 if is_cjk(s) else MIN_LEN
+            if len(s.rstrip(".!?。！？ ")) < need:
                 self.done.add(s)
                 continue
 
