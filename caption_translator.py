@@ -35,7 +35,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -779,6 +779,14 @@ class Overlay:
     def _wake(self):
         """确保窗口可见。正常情况下它本来就一直在，这里只是兜底。"""
         self._last_activity = time.time()
+        # 穿透状态下窗口点不到，双击 .pyw 唤起来时顺手解除，
+        # 否则热键失效/没记住热键就彻底没法操作了
+        if self.click_through:
+            try:
+                self.ct_var.set(False)
+                self._set_click_through(False)
+            except Exception:
+                pass
         try:
             self.root.attributes("-alpha", self.alpha)
             if self._hidden:
@@ -1013,10 +1021,11 @@ class Overlay:
             if style & WS_EX_LAYERED:
                 user32.SetLayeredWindowAttributes(
                     hwnd, 0, int(self.alpha * 255), LWA_ALPHA)
-            # 触发一次重绘，不然新样式不生效
-            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
-                                | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+            # 让 tk 自己也同步一次，避免它内部记录的 alpha 和实际不一致
+            try:
+                self.root.attributes("-alpha", self.alpha)
+            except Exception:
+                pass
             self.click_through = enable
         except Exception as exc:
             log_error(exc)
@@ -1025,7 +1034,19 @@ class Overlay:
             log_error(exc)
 
     def _toggle_click_through(self):
-        # 不能用 show_hint：它会把字幕清空，窗口高度骤降，看着像「窗口没了」
+        """不能在菜单 command 里直接改窗口样式。
+
+        菜单此刻还是 posted 状态，改 EXSTYLE 会让它失去 owner，
+        卡在屏幕上不消失，主窗口也可能跟着渲染异常。
+        先 unpost，再延迟一拍处理。
+        """
+        try:
+            self.menu.unpost()
+        except Exception:
+            pass
+        self.root.after(60, self._apply_click_through)
+
+    def _apply_click_through(self):
         self._set_click_through(self.ct_var.get())
 
     def toggle_click_through(self):
