@@ -35,6 +35,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
+VERSION = "1.1.5"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -824,6 +825,8 @@ class Overlay:
 
     def _build_menu(self):
         self.menu = tk.Menu(self.root, tearoff=0)
+        self.menu.add_command(label=f"实时字幕翻译 v{VERSION}", state="disabled")
+        self.menu.add_separator()
         self.menu.add_command(label="放大字号", command=lambda: self.zoom(+2))
         self.menu.add_command(label="缩小字号", command=lambda: self.zoom(-2))
         self.menu.add_command(label=f"背景透明度 {int(self.alpha * 100)}%",
