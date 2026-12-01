@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 import winreg
 import http.cookiejar
+from ctypes import wintypes
 
 import uiautomation as auto
 
@@ -35,6 +36,13 @@ ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
+
+# 鼠标穿透
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+HOTKEY_ID = 9527
+HOTKEY_TEXT = "Ctrl+Alt+X"
 EVENT_NAME = "Local\\LiveCaptionTranslatorWakeup"   # 第二次启动用它唤醒已有实例
 # PyInstaller onefile 模式下 __file__ 指向临时解压目录，
 # 配置和日志必须落在 exe 旁边，否则每次重启都会丢
@@ -715,6 +723,8 @@ class Overlay:
         self._last_activity = time.time()
         self._hidden = False
         self._pos = [x, y]
+        self.click_through = False
+        self.ct_var = tk.BooleanVar(value=False)
 
         root.geometry(f"{self.w}x110+{x}+{y}")
 
@@ -837,6 +847,8 @@ class Overlay:
         self.menu.add_separator()
         self.menu.add_command(label="显示原文字幕窗", command=self._toggle_caption)
         self._cap_idx = self.menu.index("end")
+        self.menu.add_checkbutton(label="鼠标穿透", variable=self.ct_var,
+                                  command=self._toggle_click_through)
         self.menu.add_separator()
         self.menu.add_command(label="暂停 / 继续", command=self.toggle)
         self.menu.add_command(label="清空", command=self.clear)
@@ -970,6 +982,41 @@ class Overlay:
         win.focus_force()
         fields["appid"].focus_set()
 
+    def _set_click_through(self, enable):
+        """加 WS_EX_TRANSPARENT，鼠标事件直接穿到下层窗口。
+
+        tk 的 toplevel 外面还包了一层 wrapper，两个句柄都设才稳妥。
+        """
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = self.root.winfo_id()
+            targets = [hwnd]
+            parent = user32.GetParent(hwnd)
+            if parent:
+                targets.append(parent)
+            for h in targets:
+                style = user32.GetWindowLongW(h, GWL_EXSTYLE)
+                if enable:
+                    style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
+                else:
+                    style &= ~WS_EX_TRANSPARENT
+                user32.SetWindowLongW(h, GWL_EXSTYLE, style)
+            self.click_through = enable
+        except Exception as exc:
+            log_error(exc)
+
+    def _toggle_click_through(self):
+        enable = self.ct_var.get()
+        self._set_click_through(enable)
+        self.show_hint(
+            f"鼠标穿透已开启 · 按 {HOTKEY_TEXT} 可关闭" if enable
+            else "鼠标穿透已关闭", key="ct")
+
+    def toggle_click_through(self):
+        """给全局热键用——穿透之后鼠标点不到窗口，只能靠键盘回来。"""
+        self.ct_var.set(not self.ct_var.get())
+        self._toggle_click_through()
+
     def _toggle_caption(self):
         if not self.on_toggle_caption:
             return
@@ -1102,6 +1149,43 @@ def acquire_single_instance():
     return True
 
 
+def start_hotkey_listener(root):
+    """注册 Ctrl+Alt+X 切换鼠标穿透。
+
+    穿透之后窗口不再接收鼠标事件，右键菜单都弹不出来，
+    必须留一条键盘通道，否则只能重启程序。
+    """
+    def listen():
+        user32 = ctypes.windll.user32
+        MOD_ALT, MOD_CONTROL, VK_X = 0x0001, 0x0002, 0x58
+        try:
+            user32.PeekMessageW.argtypes = [
+                wintypes.HWND, ctypes.POINTER(wintypes.MSG),
+                wintypes.UINT, wintypes.UINT, wintypes.UINT]
+        except Exception:
+            pass
+        if not user32.RegisterHotKey(None, HOTKEY_ID,
+                                     MOD_CONTROL | MOD_ALT, VK_X):
+            log_error(RuntimeError(f"热键 {HOTKEY_TEXT} 注册失败，可能被别的程序占用"))
+            return
+        msg = wintypes.MSG()
+        try:
+            while True:
+                # WM_HOTKEY = 0x0312
+                if user32.PeekMessageW(ctypes.byref(msg), None, 0x0312, 0x0312, 1):
+                    if msg.message == 0x0312:
+                        try:
+                            root.event_generate("<<ToggleClickThrough>>",
+                                                when="tail")
+                        except Exception:
+                            pass
+                time.sleep(0.06)
+        finally:
+            user32.UnregisterHotKey(None, HOTKEY_ID)
+
+    threading.Thread(target=listen, daemon=True).start()
+
+
 def main():
     if not acquire_single_instance():
         return
@@ -1147,6 +1231,8 @@ def main():
         threading.Thread(target=restart, daemon=True).start()
 
     ui = Overlay(root, toggle_caption, change_lang)
+    root.bind("<<ToggleClickThrough>>", lambda e: ui.toggle_click_through())
+    start_hotkey_listener(root)
 
     out_q = queue.Queue()
     jobs = queue.Queue()
