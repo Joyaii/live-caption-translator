@@ -36,7 +36,7 @@ SIM_RATIO = 0.72       # 相似度阈值，超过视为同一句
 ALPHA_LEVELS = (0.95, 0.86, 0.75, 0.66, 0.55)   # 右键菜单循环切换
 ALPHA = 0.75           # 默认不透明度
 PAIR_TTL = 8.0         # 每条字幕在屏幕上停留多久
-VERSION = "1.1.10"
+VERSION = "1.1.11"
 MIN_EMPTY_H = 28       # 没有字幕时的最小高度（窗口永不隐藏）
 
 # 鼠标穿透
@@ -744,7 +744,8 @@ class SentenceTracker:
 
 # ---------------------------------------------------------------- 悬浮窗
 class Overlay:
-    def __init__(self, root, on_toggle_caption=None, on_lang_change=None):
+    def __init__(self, root, on_toggle_caption=None, on_lang_change=None,
+                 on_show_caption=None):
         self.root = root
         self.pairs = []
         self.paused = False
@@ -752,6 +753,7 @@ class Overlay:
         self._hint_key = None
         self.on_toggle_caption = on_toggle_caption
         self.on_lang_change = on_lang_change
+        self.on_show_caption = on_show_caption
         self.lang_var = tk.StringVar(value=read_caption_lang())
 
         cfg = load_settings()
@@ -1146,15 +1148,26 @@ class Overlay:
         tk.Label(win,
                  text="Windows 实时字幕需要单独的「语音识别」组件，\n"
                       "只装语言包（显示 / 输入）是不够的。\n\n"
-                      "添加语言时请勾选「语音识别」，装完重启本程序。",
+                      f"点下面的按钮打开原文字幕窗，在它的设置里选 {name}，\n"
+                      "Windows 会自动提示下载。装好后重启本程序。",
                  font=("Microsoft YaHei UI", 9), fg="#9aa0a6", bg=self.bg,
                  justify="left").pack(anchor="w", padx=20)
 
+        def show_caption():
+            if self.on_show_caption:
+                hidden = self.on_show_caption()
+                try:
+                    self.menu.entryconfigure(
+                        self._cap_idx,
+                        label="显示原文字幕窗" if hidden else "隐藏原文字幕窗")
+                except Exception:
+                    pass
+            win.destroy()
+
         btns = tk.Frame(win, bg=self.bg)
         btns.pack(pady=18)
-        tk.Button(btns, text="打开语言设置", width=14,
-                  command=lambda: (open_lang_settings(), win.destroy())
-                  ).pack(side="left", padx=6)
+        tk.Button(btns, text="显示原文字幕窗口", width=16,
+                  command=show_caption).pack(side="left", padx=6)
         tk.Button(btns, text="知道了", width=8,
                   command=win.destroy).pack(side="left", padx=6)
         win.focus_force()
@@ -1371,6 +1384,14 @@ def main():
             hider.hide(state["win"])
         return True
 
+    def show_caption():
+        """强制把原文字幕窗露出来，返回调用前是否处于隐藏状态。"""
+        if hider.enabled:
+            hider.enabled = False
+            hider.restore()
+            return True
+        return False
+
     def change_lang(code):
         """切换识别语言：写注册表 → 重启实时字幕 → 作废历史识别状态。"""
         # 先确认这个语言的识别引擎装了，否则切过去也是一片空白
@@ -1401,7 +1422,7 @@ def main():
 
         threading.Thread(target=restart, daemon=True).start()
 
-    ui = Overlay(root, toggle_caption, change_lang)
+    ui = Overlay(root, toggle_caption, change_lang, show_caption)
     root.bind("<<ToggleClickThrough>>", lambda e: ui.toggle_click_through())
     root.bind("<<HotkeyFailed>>", lambda e: ui.on_hotkey_failed())
     start_hotkey_listener(root)
